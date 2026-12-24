@@ -1,0 +1,273 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Potion Sort</title>
+<style>
+:root{--bg:#123c46;--panel:#1d5561;--ink:#eefaf6;--gold:#ffcf56}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font-family:"Trebuchet MS",sans-serif;display:flex;flex-direction:column;align-items:center;gap:10px;padding:12px}
+h1{font-family:Georgia,serif;font-size:2rem}
+nav{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+button{background:var(--panel);color:var(--ink);border:0;border-radius:20px;padding:9px 16px;font:inherit;cursor:pointer}
+button.on{background:var(--gold);color:var(--bg)}
+button:disabled{opacity:.4}
+canvas{flex:1;width:100%;max-width:640px;min-height:0;touch-action:manipulation}
+#msg{min-height:1.3em}
+#pop{position:fixed;inset:0;background:#000c;display:none;place-items:center;text-align:center;padding:24px}
+#pop div{display:grid;gap:16px;background:var(--panel);padding:32px;border-radius:20px}
+</style>
+</head>
+<body>
+<h1>Potion Sort</h1>
+<nav id="modes"></nav>
+<p id="info"></p>
+<canvas id="c"></canvas>
+<p id="msg"></p>
+<nav>
+  <button id="undo">Undo</button>
+  <button id="restart">Restart</button>
+  <button id="sound">Sound on</button>
+  <button id="next" disabled>Next level</button>
+</nav>
+<div id="pop"><div><h2 id="popT"></h2><p id="popP"></p><button id="popB"></button></div></div>
+<script>
+const $=id=>document.getElementById(id);
+const cv=$('c'),g=cv.getContext('2d');
+const COL=['#ef476f','#ffd166','#06d6a0','#3a86ff','#9b5de5','#ff8c42','#7ae7ff','#b5e655','#ff9ecd','#a47148','#e9ecef','#4b4e9d'];
+const MODES={Easy:[3,5],Medium:[5,7],Hard:[7,9],'Extremely hard':[9,12]};
+let save={mode:'Easy',lv:{},done:0};
+try{Object.assign(save,JSON.parse(localStorage.getItem('potion')))}catch(e){}
+const store=()=>{try{localStorage.setItem('potion',JSON.stringify(save))}catch(e){}};
+ 
+/* ---------- rules and level generator ---------- */
+const run=t=>{let n=0;while(n<t.length&&t[t.length-1-n]===t[t.length-1])n++;return n};
+const cap=i=>tubes[i].locked?0:4;
+const uniform=t=>t.length===4&&run(t)===4;
+const won=a=>a.every(t=>!t.length||uniform(t));
+ 
+function solvable(start){
+  const seen=new Set();let nodes=0;
+  function go(s){
+    if(s.every(t=>!t||(t.length===4&&run(t)===4)))return true;
+    const key=[...s].sort().join('|');
+    if(seen.has(key)||++nodes>30000)return false;
+    seen.add(key);
+    for(let i=0;i<s.length;i++){
+      const a=s[i];if(!a)continue;
+      const n=run(a);if(n===4)continue;
+      let usedEmpty=false;
+      for(let j=0;j<s.length;j++){
+        const b=s[j];
+        if(i===j||b.length===4)continue;
+        if(!b){if(usedEmpty||n===a.length)continue;usedEmpty=true}
+        else if(b.at(-1)!==a.at(-1))continue;
+        const m=Math.min(n,4-b.length),next=s.slice();
+        next[i]=a.slice(0,-m);next[j]=b+a.slice(-m);
+        if(go(next))return true;
+      }
+    }
+    return false;
+  }
+  return go(start);
+}
+ 
+function generate(mode,level){
+  const [lo,hi]=MODES[mode],n=Math.min(hi,lo+Math.floor((level-1)/3));
+  const want=Math.min(2+Math.floor(level/2),15);
+  let best=null,score=-1,found=0;
+  for(let tries=0;tries<300&&found<want;tries++){
+    const u=[];
+    for(let c=0;c<n;c++)for(let k=0;k<4;k++)u.push(String.fromCharCode(97+c));
+    for(let i=u.length-1;i;i--){const j=Math.random()*(i+1)|0;[u[i],u[j]]=[u[j],u[i]]}
+    const s=[];for(let c=0;c<n;c++)s.push(u.slice(c*4,c*4+4).join(''));
+    s.push('','');
+    if(!solvable(s))continue;
+    found++;
+    // more colour changes means a harder mix
+    const mix=s.join('|').split('').filter((ch,i,a)=>ch!==a[i-1]).length;
+    if(mix>score){score=mix;best=s}
+  }
+  if(!best)return generate(mode,level);
+  return best.map(s=>[...s].map(ch=>ch.charCodeAt(0)-97));
+}
+ 
+/* ---------- sound ---------- */
+let ac,muted=false;
+function tone(f,end,dur,type='sine',delay=0,vol=.15){
+  if(muted)return;
+  ac=ac||new (window.AudioContext||window.webkitAudioContext)();
+  const t=ac.currentTime+delay,o=ac.createOscillator(),v=ac.createGain();
+  o.type=type;o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(end,t+dur);
+  v.gain.setValueAtTime(vol,t);v.gain.exponentialRampToValueAtTime(.001,t+dur);
+  o.connect(v).connect(ac.destination);o.start(t);o.stop(t+dur);
+}
+const glug=()=>{for(let i=0;i<7;i++)tone(250+i*45,500+i*60,.09,'sine',i*.07)};
+const fanfare=()=>[523,659,784,1047].forEach((f,i)=>tone(f,f,.3,'triangle',i*.12));
+ 
+/* ---------- ads (replace the inside of showAd with a real ad network) ---------- */
+function showAd(title,done){
+  let s=5;
+  $('pop').style.display='grid';$('popT').textContent=title;$('popB').disabled=true;
+  const tick=()=>{$('popP').textContent='Demo ad space';$('popB').textContent=s?'Wait '+s+'s':'Continue';$('popB').disabled=s>0};
+  tick();
+  const id=setInterval(()=>{s--;tick();if(!s)clearInterval(id)},1000);
+  $('popB').onclick=()=>{$('pop').style.display='none';done()};
+}
+ 
+/* ---------- game state ---------- */
+let tubes=[],start=[],history=[],sel=-1,anim=null,confetti=[],W=30,H=130,complete=false;
+function load(fresh){
+  const level=save.lv[save.mode]||1;
+  if(fresh)start=generate(save.mode,level);
+  const unlocked=!fresh&&tubes.at(-1)&&!tubes.at(-1).locked;
+  tubes=start.map(t=>Object.assign([...t],{wave:0}));
+  tubes.push(Object.assign([],{wave:0,locked:!unlocked}));
+  history=[];sel=-1;anim=null;confetti=[];complete=false;
+  $('next').disabled=true;$('msg').textContent='';
+  $('info').textContent=save.mode+', level '+level;
+  [...$('modes').children].forEach(b=>b.className=b.textContent===save.mode?'on':'');
+  layout();
+}
+function layout(){
+  const r=cv.getBoundingClientRect(),d=devicePixelRatio||1;
+  cv.width=r.width*d;cv.height=r.height*d;g.setTransform(d,0,0,d,0,0);
+  const per=tubes.length>6?Math.ceil(tubes.length/2):tubes.length,rows=Math.ceil(tubes.length/per);
+  const slot=r.width/per,rh=r.height/rows;
+  W=Math.min(46,slot*.68);H=Math.min(W*4.2,rh-50);
+  tubes.forEach((t,i)=>{
+    const row=Math.floor(i/per),count=Math.min(per,tubes.length-row*per);
+    t.x=r.width/2+(i%per-(count-1)/2)*slot;t.y=row*rh+40;
+  });
+}
+function tap(i){
+  if(anim||complete)return;
+  const t=tubes[i];
+  if(t.locked){sel=-1;showAd('Watch an ad for an extra tube',()=>{t.locked=false});return}
+  if(sel<0){if(t.length){sel=i;tone(500,700,.08)}return}
+  if(sel===i){sel=-1;return}
+  const a=tubes[sel];
+  if(t.length<cap(i)&&(!t.length||t.at(-1)===a.at(-1))){
+    history.push(tubes.map(x=>[...x]));
+    anim={from:sel,to:i,n:Math.min(run(a),4-t.length),color:a.at(-1),p:0,moved:0};
+    sel=-1;glug();
+  }else{sel=t.length?i:-1;tone(160,90,.15,'square',0,.07)}
+}
+function finishPour(){
+  anim=null;
+  if(won(tubes)){
+    complete=true;fanfare();
+    save.lv[save.mode]=(save.lv[save.mode]||1)+1;save.done++;store();
+    $('msg').textContent='Level complete!';$('next').disabled=false;
+    if(!matchMedia('(prefers-reduced-motion:reduce)').matches)
+      for(let i=0;i<180;i++)confetti.push({x:cv.clientWidth/2,y:cv.clientHeight/2,vx:Math.random()*10-5,vy:-Math.random()*11,r:Math.random()*6,c:COL[i%12]});
+    return;
+  }
+  const stuck=!tubes.some((a,i)=>a.length&&!uniform(a)&&tubes.some((b,j)=>i!==j&&b.length<cap(j)&&(b.length?b.at(-1)===a.at(-1):run(a)<a.length)));
+  if(stuck)$('msg').textContent='No moves left. Undo, restart or unlock the extra tube.';
+}
+ 
+/* ---------- drawing ---------- */
+function shape(){
+  g.beginPath();g.moveTo(-W/2,0);g.lineTo(-W/2,H-W/2);
+  g.arc(0,H-W/2,W/2,Math.PI,0,true);g.lineTo(W/2,0);
+}
+function drawTube(t,x,y,angle,dir,time){
+  const unit=(H-14)/4;
+  g.save();
+  // (x,y) is the mouth centre; a tilted tube pivots on its pouring lip
+  g.translate(x+dir*W/2,y);g.rotate(dir*angle);g.translate(-dir*W/2,0);
+  const m=g.getTransform();
+  g.save();shape();g.clip();
+  const d=devicePixelRatio||1;
+  g.setTransform(d,0,0,d,0,0);
+  const cx=m.e/d,cy=m.f/d;
+  for(let i=Math.ceil(t.length)-1;i>=0;i--){
+    const h=Math.min(i+1,t.length)*unit;
+    const top=cy+Math.cos(angle)*(H-h);
+    g.fillStyle=COL[t[i]];g.beginPath();g.moveTo(cx-H*2,top+H*2);
+    for(let px=-H*1.5;px<=H*1.5;px+=4)g.lineTo(cx+px,top+Math.sin(px/8+time/110+i)*t.wave*(i===Math.ceil(t.length)-1?1:.25));
+    g.lineTo(cx+H*2,top+H*2);g.fill();
+  }
+  g.restore();
+  shape();g.lineWidth=2.5;g.strokeStyle=t.locked?'#ffffff55':'#eefaf6cc';
+  if(t.locked)g.setLineDash([5,5]);
+  g.stroke();g.setLineDash([]);
+  if(t.locked){g.fillStyle='#ffcf56';g.textAlign='center';g.font='bold 14px sans-serif';g.fillText('▶ AD',0,H/2)}
+  g.restore();
+}
+function frame(time){
+  g.clearRect(0,0,cv.clientWidth,cv.clientHeight);
+  tubes.forEach(t=>t.wave*=.96);
+  tubes.forEach((t,i)=>{if(!anim||(i!==anim.from&&i!==anim.to))drawTube(t,t.x,t.y-(i===sel?16:0),0,1,time)});
+  if(anim){
+    const a=tubes[anim.from],b=tubes[anim.to],dir=b.x>=a.x?1:-1;
+    anim.p=Math.min(1,anim.p+.016);
+    const p=anim.p,ease=v=>v*v*(3-2*v);
+    const move=ease(Math.min(1,p/.25,(1-p)/.25));
+    const flow=Math.max(0,Math.min(1,(p-.25)/.5));
+    const target=Math.floor(anim.n*flow*20)/20;
+    let step=target-anim.moved;
+    if(flow===1)step=anim.n-anim.moved;
+    if(step>0){
+      anim.moved+=step;
+      // move liquid gradually; fractions make the level rise and fall smoothly
+      let left=a.fill??a.length;
+      a.fill=left-step;b.fill=(b.fill??b.length)+step;
+      while(a.length>Math.ceil(a.fill-.001))a.pop();
+      while(b.length<Math.ceil(b.fill-.001))b.push(anim.color);
+      b.wave=5;a.wave=2;
+    }
+    drawTube(level(b,b.fill??b.length),b.x,b.y,0,1,time);
+    const home=a.x+dir*W/2,mouth=b.x-dir*4;
+    const lipX=home+(mouth-home)*move,y=a.y+(b.y-28-a.y)*move;
+    drawTube(level(a,a.fill??a.length),lipX-dir*W/2,y,move*1.3,dir,time);
+    if(flow>0&&flow<1){
+      const end=b.y+H-(b.fill??b.length)*(H-14)/4;
+      g.strokeStyle=COL[anim.color];g.lineWidth=5;g.lineCap='round';
+      g.beginPath();g.moveTo(lipX,y);g.quadraticCurveTo(mouth+dir*4,y,b.x,y+20);g.lineTo(b.x,end);g.stroke();
+      g.fillStyle=COL[anim.color];
+      for(let k=0;k<4;k++)g.fillRect(b.x+Math.random()*16-8,end-Math.random()*9,3,3);
+    }
+    if(p===1){delete a.fill;delete b.fill;finishPour()}
+  }
+  confetti.forEach(c=>{c.vy+=.22;c.vx*=.99;c.x+=c.vx;c.y+=c.vy;c.r+=.2;g.fillStyle=c.c;g.fillRect(c.x,c.y,8,8*Math.abs(Math.cos(c.r)))});
+  confetti=confetti.filter(c=>c.y<cv.clientHeight);
+  requestAnimationFrame(frame);
+}
+// copy of a tube whose top layer can be partly filled
+function level(v,f){
+  const o={wave:v.wave,locked:v.locked,length:f};
+  for(let i=0;i<Math.ceil(f);i++)o[i]=v[i];
+  return o;
+}
+ 
+/* ---------- controls ---------- */
+cv.onpointerdown=e=>{
+  const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
+  const i=tubes.findIndex(t=>Math.abs(x-t.x)<W*.7&&y>t.y-20&&y<t.y+H+10);
+  if(i>=0)tap(i);
+};
+Object.keys(MODES).forEach(m=>{
+  const b=document.createElement('button');b.textContent=m;
+  b.onclick=()=>{save.mode=m;store();load(true)};$('modes').append(b);
+});
+$('undo').onclick=()=>{
+  if(anim||complete||!history.length)return;
+  history.pop().forEach((s,i)=>{tubes[i].length=0;tubes[i].push(...s)});
+  sel=-1;$('msg').textContent='';
+};
+$('restart').onclick=()=>{if(!anim){if(complete)return;load(false)}};
+$('sound').onclick=()=>{muted=!muted;$('sound').textContent=muted?'Sound off':'Sound on'};
+$('next').onclick=()=>{
+  if(save.done%3===0)showAd('Short ad break',()=>load(true));else load(true);
+};
+addEventListener('resize',layout);
+load(true);requestAnimationFrame(frame);
+</script>
+</body>
+</html>
+ 
